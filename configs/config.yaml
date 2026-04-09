@@ -1,0 +1,191 @@
+# ============================================================
+# Eye-Tracking Based Deepfake Detection — Master Configuration
+# All hyperparameters and paths live here. No hardcoded values.
+# ============================================================
+
+project:
+  name: eye-tracking-deepfake-detection
+  seed: 42
+  version: "1.0"
+
+# ── Paths ────────────────────────────────────────────────────
+paths:
+  data_root: data/
+  raw: data/raw/
+  processed: data/processed/
+  stimuli: data/stimuli/
+  stimuli_real: data/stimuli/real/
+  stimuli_gan: data/stimuli/gan_fake/
+  stimuli_diffusion: data/stimuli/diffusion_fake/
+  models: models/
+  checkpoints: models/checkpoints/
+  baselines: models/baselines/
+  results: results/
+  figures: results/figures/
+  experiments: experiments/
+  experiment_configs: experiments/configs/
+  mlruns: experiments/mlruns/
+
+# ── Data Collection ──────────────────────────────────────────
+data:
+  n_real: 500              # FFHQ real face images
+  n_gan_fake: 500          # StyleGAN3 generated images
+  n_diffusion_fake: 0      # Stable Diffusion (optional extension)
+  image_size: 224          # ViT input size
+  ffhq_source: kaggle      # kaggle | gdrive | local
+  cartella_repo: "https://github.com/aimagelab/unveiling-the-truth"
+
+# ── Gaze Processing ──────────────────────────────────────────
+gaze:
+  # Algorithm selection: ivt | idt | both
+  fixation_algorithm: ivt
+
+  # IVT (Velocity-Threshold Identification) parameters
+  ivt_velocity_threshold: 30.0    # degrees/second
+  ivt_min_fixation_duration: 100  # milliseconds
+  ivt_sampling_rate: 60           # Hz (default eye-tracker sampling rate)
+
+  # I-DT (Dispersion-Threshold Identification) parameters
+  idt_dispersion_threshold: 1.0   # degrees of visual angle
+  idt_min_fixation_duration: 100  # milliseconds
+  idt_window_size: 150            # ms sliding window
+
+  # Calibration quality
+  max_calibration_error_deg: 1.0  # exclude participants above this
+  drift_correction: true
+
+  # Feature extraction
+  grid_size: 8            # NxN grid for Shannon entropy
+  max_scanpath_len: 50    # pad/truncate to this length for LSTM
+  screen_width_px: 1920
+  screen_height_px: 1080
+  screen_width_cm: 53.1
+  viewing_distance_cm: 65.0
+
+# ── AOI Configuration ────────────────────────────────────────
+aoi:
+  detector: mediapipe       # mediapipe | dlib
+  n_regions: 7
+  regions:
+    - left_eye
+    - right_eye
+    - nose
+    - mouth
+    - forehead
+    - left_cheek
+    - right_cheek
+  visualize: true
+
+# ── Augmentation ─────────────────────────────────────────────
+augmentation:
+  # NOTE: Augmentation use MUST be disclosed in paper methodology section
+  enabled: true
+  gaussian_noise_std: 0.5   # ±0.5 degree gaze noise
+  temporal_scale_min: 0.9   # ×0.9 to ×1.1 temporal scaling
+  temporal_scale_max: 1.1
+  scanpath_shuffle: true
+  augment_ratio: 0.3        # fraction of samples to augment
+
+# ── StyleGAN3 Generation ─────────────────────────────────────
+stylegan3:
+  weights_url: "https://api.ngc.nvidia.com/v2/models/nvidia/research/stylegan3/versions/1/files/stylegan3-r-ffhq-1024x1024.pkl"
+  n_generate: 600           # generate more, then filter
+  n_keep: 500               # keep after quality filter
+  batch_size: 8
+  truncation_psi: 0.7       # truncation trick for quality
+  quality_method: clip      # clip | fid
+  clip_threshold: 0.25      # minimum CLIP similarity score
+
+# ── Model — Shared ───────────────────────────────────────────
+model:
+  fusion_method: concat     # concat | cross_attention
+
+  # ViT branch
+  vit_model: vit_base_patch16_224
+  vit_pretrained: true
+  vit_freeze_layers: 8      # freeze first N transformer blocks
+
+  # Gaze MLP branch
+  gaze_input_dim: 64        # length of flattened gaze feature vector
+  gaze_fc1: 256
+  gaze_fc2: 128
+
+  # Fusion head
+  fusion_fc: 256
+  fusion_dropout: 0.4
+
+  # LSTM baseline
+  lstm_hidden_size: 128
+  lstm_num_layers: 2
+  lstm_dropout: 0.3
+  lstm_bidirectional: true
+  lstm_max_len: 50
+
+  # Classical ML
+  svm_kernel: rbf
+  svm_c_values: [0.1, 1, 10, 100]
+  svm_gamma_values: [scale, auto, 0.001, 0.01]
+  rf_n_estimators: [100, 200, 500]
+  rf_max_depth: [null, 5, 10, 20]
+  use_pca: false
+  pca_variance_ratio: 0.95
+
+# ── Training ─────────────────────────────────────────────────
+training:
+  batch_size: 32
+  learning_rate: 1.0e-4
+  weight_decay: 1.0e-5
+  max_epochs: 100
+  early_stopping_patience: 10
+  gradient_clip_norm: 1.0
+  loss: bce                 # bce | focal
+  focal_alpha: 0.25
+  focal_gamma: 2.0
+  scheduler: cosine         # cosine | step | plateau
+  warmup_epochs: 5
+
+# ── Cross-Validation ─────────────────────────────────────────
+cross_validation:
+  n_splits: 5
+  method: group_kfold       # group_kfold | loso
+  group_col: participant_id # CRITICAL: never leak same participant across splits
+  stratified: true
+
+# ── Evaluation ───────────────────────────────────────────────
+evaluation:
+  bootstrap_n: 1000
+  confidence_level: 0.95
+  threshold: 0.5
+  metrics:
+    - accuracy
+    - auc_roc
+    - f1_binary
+    - f1_macro
+    - precision
+    - recall
+    - confusion_matrix
+
+# ── Experiment Tracking ──────────────────────────────────────
+wandb:
+  enabled: false
+  project: eye-tracking-deepfake
+  entity: null              # set to your W&B username
+
+mlflow:
+  enabled: true
+  tracking_uri: experiments/mlruns
+  experiment_name: deepfake-detection
+
+# ── Figure Output ─────────────────────────────────────────────
+figures:
+  dpi: 300
+  formats:
+    - pdf
+    - png
+    - svg
+  style: seaborn-v0_8-paper
+  font_size: 12
+  color_palette:
+    real: "#2196F3"
+    gan_fake: "#F44336"
+    diffusion_fake: "#FF9800"

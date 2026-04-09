@@ -1,0 +1,80 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+eggs/
+.eggs/
+*.egg-info/
+*.egg
+
+# Virtual environments
+.env
+.venv
+env/
+venv/
+ENV/
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# Data — never commit large files or raw data
+data/raw/
+data/processed/
+data/stimuli/real/
+data/stimuli/gan_fake/
+data/stimuli/diffusion_fake/
+*.pkl
+*.h5
+*.hdf5
+*.npy
+*.npz
+
+# Model weights — use Zenodo/HuggingFace for distribution
+models/checkpoints/
+models/baselines/
+*.pth
+*.pt
+*.onnx
+
+# Experiment tracking
+experiments/mlruns/
+wandb/
+mlruns/
+
+# Results — regenerate via scripts
+results/
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Secrets
+.env
+*.key
+secrets.yaml
+
+# Logs
+*.log
+logs/
+
+# Coverage
+.coverage
+htmlcov/
+.pytest_cache/
+
+# Temporary
+tmp/
+temp/
+*.tmp
