@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Instructions — Eye-Tracking Study</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+<div class="center-page">
+  <div class="card card-wide">
+    <p class="study-label">Step 2 of 4 · Instructions</p>
+    <h1>What to Expect</h1>
+
+    <ul class="inst-list">
+      <li>
+        <div class="icon">🖼</div>
+        <div>
+          You will be shown a series of <strong>face photographs</strong>, one at a time.
+          Each image is displayed for <strong>4 seconds</strong>.
+        </div>
+      </li>
+      <li>
+        <div class="icon">👁</div>
+        <div>
+          <strong>Look naturally at each face.</strong> There is no task to complete —
+          simply look at the image as you would normally. Your gaze is recorded automatically.
+        </div>
+      </li>
+      <li>
+        <div class="icon">✚</div>
+        <div>
+          Before each image you will see a <strong>fixation cross (+)</strong>.
+          Please look at it to reset your gaze.
+        </div>
+      </li>
+      <li>
+        <div class="icon">🚫</div>
+        <div>
+          <strong>Do not move your head</strong> during the experiment.
+          Keep seated at the same distance from the screen as during calibration.
+        </div>
+      </li>
+      <li>
+        <div class="icon">📷</div>
+        <div>
+          The camera remains on throughout the session to track your gaze.
+          The small camera preview may be visible in the corner — this is normal.
+        </div>
+      </li>
+      <li>
+        <div class="icon">⏱</div>
+        <div>
+          The image-viewing part takes approximately <strong>5–8 minutes</strong>.
+          Data are saved automatically when you finish.
+        </div>
+      </li>
+    </ul>
+
+    <div class="info-box">
+      <strong>Ready?</strong>
+      Click <em>Begin Experiment</em> when you are seated comfortably
+      and your face is centred in the camera preview.
+    </div>
+
+    <div style="display:flex;gap:.8rem;justify-content:center;flex-wrap:wrap">
+      <a href="/calibration" class="btn btn-outline">← Recalibrate</a>
+      <button id="begin-btn" class="btn btn-primary">Begin Experiment →</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  document.getElementById('begin-btn').addEventListener('click', () => {
+    window.location.href = '/experiment';
+  });
+
+  // Also allow spacebar
+  document.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      window.location.href = '/experiment';
+    }
+  });
+</script>
+</body>
+</html>

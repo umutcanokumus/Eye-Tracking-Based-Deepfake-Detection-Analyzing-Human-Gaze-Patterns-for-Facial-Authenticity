@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Experiment — Eye-Tracking Study</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+
+<!-- ── Experiment UI ───────────────────────────────────────────── -->
+<div id="experiment-screen">
+
+  <!-- Top header with progress -->
+  <div id="exp-header">
+    <span class="exp-label">Image</span>
+    <div class="progress-wrap">
+      <div class="progress-bar" id="exp-progress-bar" style="width:0%"></div>
+    </div>
+    <span id="exp-counter">0 / 0</span>
+  </div>
+
+  <!-- Camera status -->
+  <div id="cam-status">
+    <div class="cam-dot" id="cam-dot"></div>
+    <span id="cam-label">Connecting…</span>
+  </div>
+
+  <!-- Stimulus area -->
+  <div id="stimulus-wrapper">
+    <div id="fixation-cross">+</div>
+    <img id="stimulus-img" src="" alt="stimulus">
+  </div>
+
+  <!-- Timer ring (bottom-centre) -->
+  <div id="timer-ring-wrap">
+    <svg width="48" height="48" viewBox="0 0 48 48">
+      <circle class="" id="timer-ring-track" cx="24" cy="24" r="20"/>
+      <circle id="timer-ring-fill"   cx="24" cy="24" r="20"
+              stroke-dasharray="125.66"
+              stroke-dashoffset="0"/>
+    </svg>
+  </div>
+
+</div>
+
+<!-- ── Loading overlay ──────────────────────────────────────────── -->
+<div id="loading-overlay" class="center-page" style="position:fixed;inset:0;background:#1a1a1a;z-index:500;flex-direction:column;gap:1rem">
+  <div class="spinner"></div>
+  <p style="color:#ccc;font-size:.95rem" id="loading-msg">Initialising eye tracker…</p>
+  <div id="camera-status"
+       style="font-size:.8rem;color:#f88;max-width:480px;text-align:center;word-break:break-word"></div>
+</div>
+
+<!-- WebGazer -->
+<script src="https://webgazer.cs.brown.edu/webgazer.js"></script>
+
+<script>
+// ════════════════════════════════════════════════════════════════
+//  Configuration
+// ════════════════════════════════════════════════════════════════
+const DISPLAY_MS      = 4000;   // image on-screen duration
+const FIXATION_MS     = 600;    // fixation cross before each image
+const BLANK_MS        = 400;    // blank between images
+const GAZE_SAMPLE_MS  = 50;     // gaze polling interval (~20 Hz)
+
+// ════════════════════════════════════════════════════════════════
+//  State
+// ════════════════════════════════════════════════════════════════
+let participantId  = sessionStorage.getItem('participant_id') || 'unknown';
+let images         = [];
+let currentIdx     = 0;
+let gazeBuffer     = [];   // rows for current image, flushed after each
+let isRecording    = false;
+let currentImage   = null;
+let gazePredNow    = null;
+let gazeInterval   = null;
+
+// ════════════════════════════════════════════════════════════════
+//  DOM refs
+// ════════════════════════════════════════════════════════════════
+const loadingOverlay  = document.getElementById('loading-overlay');
+const loadingMsg      = document.getElementById('loading-msg');
+const fixationEl      = document.getElementById('fixation-cross');
+const stimulusImg     = document.getElementById('stimulus-img');
+const progressBar     = document.getElementById('exp-progress-bar');
+const counterEl       = document.getElementById('exp-counter');
+const timerWrap       = document.getElementById('timer-ring-wrap');
+const timerFill       = document.getElementById('timer-ring-fill');
+const camDot          = document.getElementById('cam-dot');
+const camLabel        = document.getElementById('cam-label');
+
+const CIRCUMFERENCE   = 2 * Math.PI * 20; // r=20
+
+// ════════════════════════════════════════════════════════════════
+//  Initialise
+// ════════════════════════════════════════════════════════════════
+async function init() {
+  // 1. WebGazer — set params object first, then setGazeListener, then begin().
+  //    Never call showVideoPreview/showFaceOverlay/showFaceFeedbackBox as functions.
+  webgazer.params.showVideoPreview    = false;  // keep UI clean during experiment
+  webgazer.params.showFaceOverlay     = false;
+  webgazer.params.showFaceFeedbackBox = false;
+
+  webgazer.setGazeListener(function(data, elapsedTime) {
+    if (data === null) return;
+    gazePredNow = { x: data.x, y: data.y };
+    if (isRecording && currentImage) {
+      gazeBuffer.push({
+        timestamp: Date.now(),
+        x:         Math.round(data.x),
+        y:         Math.round(data.y),
+        image_id:  currentImage.image_id,
+        label:     currentImage.label,
+        category:  currentImage.category,
+      });
+    }
+  });
+
+  await webgazer.begin().then(function() {
+    webgazer.applyKalmanFilter(true);
+    console.log('WebGazer started successfully');
+    camDot.classList.add('on');
+    camLabel.textContent = 'Eye tracker on';
+  }).catch(function(err) {
+    console.error('WebGazer error:', err);
+    camDot.classList.add('err');
+    camLabel.textContent = 'Camera error';
+    document.getElementById('camera-status').innerText =
+      'WebGazer error: ' + (err && err.message ? err.message : String(err));
+    // Continue — experiment runs but gaze data will be empty for this session.
+  });
+
+  // 2. Fetch image list
+  loadingMsg.textContent = 'Loading stimuli…';
+  try {
+    const res = await fetch('/api/images');
+    images = await res.json();
+  } catch (err) {
+    loadingMsg.textContent = 'Failed to load images. Check server.';
+    console.error(err);
+    return;
+  }
+
+  if (images.length === 0) {
+    loadingMsg.innerHTML =
+      'No images found in <code>data/stimuli/real/</code> or <code>data/stimuli/gan_fake/</code>.<br>' +
+      'Please add images and restart.';
+    return;
+  }
+
+  // 3. Preload first few images
+  loadingMsg.textContent = `Preloading ${images.length} images…`;
+  await preloadImages(images.slice(0, Math.min(5, images.length)));
+
+  // 4. Hide overlay and start
+  loadingOverlay.style.display = 'none';
+  runExperiment();
+}
+
+// ════════════════════════════════════════════════════════════════
+//  Experiment loop
+// ════════════════════════════════════════════════════════════════
+async function runExperiment() {
+  for (currentIdx = 0; currentIdx < images.length; currentIdx++) {
+    updateProgress(currentIdx, images.length);
+    await showTrial(images[currentIdx]);
+  }
+  updateProgress(images.length, images.length);
+  await finishExperiment();
+}
+
+async function showTrial(img) {
+  currentImage = img;
+
+  // ── Fixation cross ──
+  showFixation(true);
+  await sleep(FIXATION_MS);
+  showFixation(false);
+
+  // ── Blank ──
+  await sleep(BLANK_MS);
+
+  // ── Show image & record ──
+  gazeBuffer = [];
+  isRecording = true;
+
+  stimulusImg.src = img.src;
+  stimulusImg.style.display = 'block';
+  timerWrap.style.display = 'block';
+
+  // Animate timer ring
+  const startTime = Date.now();
+  const timerInterval = setInterval(() => {
+    const elapsed = Date.now() - startTime;
+    const frac    = Math.min(elapsed / DISPLAY_MS, 1);
+    timerFill.style.strokeDashoffset = CIRCUMFERENCE * frac;
+  }, 50);
+
+  await sleep(DISPLAY_MS);
+
+  clearInterval(timerInterval);
+  isRecording = false;
+  stimulusImg.style.display = 'none';
+  timerWrap.style.display   = 'none';
+  timerFill.style.strokeDashoffset = 0;
+
+  // ── Flush gaze buffer to server ──
+  if (gazeBuffer.length > 0) {
+    await saveGazeBatch(gazeBuffer, participantId);
+  }
+}
+
+// ════════════════════════════════════════════════════════════════
+//  Finish
+// ════════════════════════════════════════════════════════════════
+async function finishExperiment() {
+  webgazer.end();
+  sessionStorage.setItem('exp_complete', '1');
+  window.location.href = '/thankyou';
+}
+
+// ════════════════════════════════════════════════════════════════
+//  Helpers
+// ════════════════════════════════════════════════════════════════
+function showFixation(visible) {
+  fixationEl.style.display = visible ? 'block' : 'none';
+}
+
+function updateProgress(done, total) {
+  const pct = total > 0 ? (done / total) * 100 : 0;
+  progressBar.style.width = pct + '%';
+  counterEl.textContent   = `${done} / ${total}`;
+}
+
+async function saveGazeBatch(batch, pid) {
+  try {
+    const res = await fetch('/api/save_gaze', {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({ participant_id: pid, gaze_data: batch }),
+    });
+    if (!res.ok) console.warn('Save gaze returned', res.status);
+  } catch (e) {
+    console.warn('Gaze save error:', e);
+  }
+}
+
+function preloadImages(imgList) {
+  return Promise.allSettled(imgList.map(img => new Promise((res) => {
+    const el = new Image();
+    el.onload  = res;
+    el.onerror = res;
+    el.src     = img.src;
+  })));
+}
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+// ════════════════════════════════════════════════════════════════
+//  Boot — window.onload ensures WebGazer script is fully evaluated
+// ════════════════════════════════════════════════════════════════
+window.onload = function() { init(); };
+</script>
+</body>
+</html>

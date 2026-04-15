@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Calibration — Eye-Tracking Study</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+
+<!-- ── Setup / permission screen ──────────────────────────────── -->
+<div id="setup-screen" class="center-page">
+  <div class="card">
+    <p class="study-label">Step 1 of 4 · Calibration</p>
+    <h1>Camera Setup</h1>
+    <p>We need access to your webcam to track your gaze.
+       Please <strong>allow camera access</strong> when prompted.</p>
+
+    <div class="info-box" style="margin-top:1rem">
+      <strong>Position yourself correctly</strong>
+      Sit ~60 cm from the screen. Keep your head still and face the camera directly.
+      Good lighting improves accuracy.
+    </div>
+
+    <div id="init-status" style="margin:1.2rem 0;min-height:36px"></div>
+
+    <button id="start-cal-btn" class="btn btn-primary" style="width:100%" disabled>
+      Start Calibration
+    </button>
+    <p id="init-msg" style="font-size:.83rem;color:#888;margin-top:.8rem">
+      Initialising camera…
+    </p>
+    <!-- Visible error output from WebGazer -->
+    <div id="camera-status"
+         style="margin-top:.6rem;font-size:.82rem;color:#c62828;min-height:1.2em;word-break:break-word">
+    </div>
+  </div>
+</div>
+
+<!-- ── Calibration canvas ──────────────────────────────────────── -->
+<div id="calibration-screen">
+  <div class="cal-instruction" id="cal-hint">
+    Click the <span style="color:#2d72c8;font-weight:700">blue dot</span>
+    5 times to calibrate each point
+  </div>
+
+  <!-- 9 calibration points injected by JS -->
+
+  <div id="cal-progress-header"></div>
+
+  <!-- Camera status badge (top-right) -->
+  <div id="cam-status">
+    <div class="cam-dot on" id="cam-dot"></div>
+    <span id="cam-label">Camera on</span>
+  </div>
+</div>
+
+<!-- ── Validation overlay ──────────────────────────────────────── -->
+<div id="accuracy-overlay">
+  <div class="accuracy-card">
+    <div id="acc-title" style="font-size:1.1rem;font-weight:700;color:#1a4f8a;margin-bottom:.5rem">
+      Calibration Accuracy
+    </div>
+    <div class="accuracy-value" id="acc-value">—</div>
+    <div class="accuracy-unit">pixels mean error</div>
+    <div id="acc-rating" style="margin:1rem 0;font-size:.95rem;"></div>
+    <div style="display:flex;gap:.8rem;justify-content:center;margin-top:1.2rem;flex-wrap:wrap">
+      <button class="btn btn-outline" id="recal-btn">Recalibrate</button>
+      <button class="btn btn-success" id="continue-btn">Continue →</button>
+    </div>
+  </div>
+</div>
+
+<!-- WebGazer -->
+<script src="https://webgazer.cs.brown.edu/webgazer.js"></script>
+
+<script>
+// ── Constants ──────────────────────────────────────────────────
+const CLICKS_NEEDED   = 5;   // clicks per calibration point
+const VAL_POINTS      = 4;   // validation points after calibration
+const VAL_DWELL_MS    = 1500; // ms to collect predictions per validation point
+
+// 9-point grid: (x%, y%) of viewport
+const GRID_POSITIONS = [
+  [10,10],[50,10],[90,10],
+  [10,50],[50,50],[90,50],
+  [10,90],[50,90],[90,90],
+];
+
+// ── State ──────────────────────────────────────────────────────
+let participantId   = sessionStorage.getItem('participant_id') || 'unknown';
+let calData         = [];         // [{point_id, target_x, target_y, gaze_x, gaze_y}]
+let currentPointIdx = 0;
+let clicksOnCurrent = 0;
+let pointEls        = [];
+let gazePredNow     = null;       // latest WebGazer prediction
+
+// ── WebGazer init ──────────────────────────────────────────────
+window.onload = function() {
+  // Set display params on the params object BEFORE calling begin().
+  // Do NOT call showVideoPreview / showFaceOverlay / showFaceFeedbackBox
+  // as functions — they do not exist in this CDN build.
+  webgazer.params.showVideoPreview    = true;
+  webgazer.params.showFaceOverlay     = false;
+  webgazer.params.showFaceFeedbackBox = false;
+
+  // setGazeListener as a standalone call before begin().
+  webgazer.setGazeListener(function(data, elapsedTime) {
+    if (data === null) return;
+    gazePredNow = { x: data.x, y: data.y };
+  });
+
+  webgazer.begin().then(function() {
+    webgazer.applyKalmanFilter(true);
+    console.log('WebGazer started successfully');
+
+    document.getElementById('camera-status').innerText = '';
+    document.getElementById('init-msg').textContent    = 'Camera ready. You may start calibration.';
+    document.getElementById('start-cal-btn').disabled  = false;
+    document.getElementById('init-status').innerHTML   =
+      '<span class="badge badge-success">&#10003; Camera ready</span>';
+  }).catch(function(err) {
+    console.error('WebGazer error:', err);
+    var msg = err && err.message ? err.message : String(err);
+    document.getElementById('camera-status').innerText = 'Error: ' + msg;
+    document.getElementById('init-msg').textContent    = 'Camera error — see details above.';
+    document.getElementById('init-status').innerHTML   =
+      '<span class="badge badge-warn">&#9888; Camera unavailable</span>';
+  });
+};
+
+// ── Build calibration grid ─────────────────────────────────────
+function buildGrid() {
+  const screen = document.getElementById('calibration-screen');
+  const pipWrap = document.getElementById('cal-progress-header');
+  pointEls = [];
+
+  GRID_POSITIONS.forEach(([xp, yp], i) => {
+    const dot = document.createElement('div');
+    dot.className = 'cal-point';
+    dot.style.left = xp + 'vw';
+    dot.style.top  = yp + 'vh';
+    dot.dataset.idx = i;
+    dot.innerHTML = `<span class="click-counter">${CLICKS_NEEDED}</span>`;
+    dot.addEventListener('click', onPointClick);
+    screen.appendChild(dot);
+    pointEls.push(dot);
+
+    const pip = document.createElement('div');
+    pip.className = 'cal-pip';
+    pip.id = 'pip-' + i;
+    pipWrap.appendChild(pip);
+  });
+
+  activatePoint(0);
+}
+
+function activatePoint(idx) {
+  pointEls.forEach((el, i) => {
+    el.classList.remove('active');
+    const pip = document.getElementById('pip-' + i);
+    if (!el.classList.contains('done')) pip.classList.remove('active');
+  });
+  if (idx < pointEls.length) {
+    pointEls[idx].classList.add('active');
+    document.getElementById('pip-' + idx).classList.add('active');
+    clicksOnCurrent = 0;
+    updateCounter(idx, CLICKS_NEEDED);
+  }
+}
+
+function updateCounter(idx, remaining) {
+  const span = pointEls[idx].querySelector('.click-counter');
+  if (span) span.textContent = remaining > 0 ? remaining : '✓';
+}
+
+function onPointClick(e) {
+  if (this.classList.contains('done')) return;
+  const idx = parseInt(this.dataset.idx);
+  if (idx !== currentPointIdx) return;
+
+  clicksOnCurrent++;
+  const remaining = CLICKS_NEEDED - clicksOnCurrent;
+  updateCounter(idx, remaining);
+
+  // WebGazer learns from clicks automatically because the user IS looking at the dot
+  // (That's the contract of calibration clicks.)
+  if (clicksOnCurrent >= CLICKS_NEEDED) {
+    this.classList.remove('active');
+    this.classList.add('done');
+    document.getElementById('pip-' + idx).classList.remove('active');
+    document.getElementById('pip-' + idx).classList.add('done');
+
+    currentPointIdx++;
+    if (currentPointIdx < pointEls.length) {
+      setTimeout(() => activatePoint(currentPointIdx), 300);
+    } else {
+      setTimeout(startValidation, 600);
+    }
+  }
+}
+
+// ── Start calibration ──────────────────────────────────────────
+document.getElementById('start-cal-btn').addEventListener('click', function() {
+  document.getElementById('setup-screen').style.display = 'none';
+  document.getElementById('calibration-screen').classList.add('active');
+  // Video preview is already on via params — no function call needed.
+  buildGrid();
+});
+
+// ── Validation phase ───────────────────────────────────────────
+async function startValidation() {
+  document.getElementById('cal-hint').textContent = 'Validation: look at each yellow dot…';
+
+  // Pick VAL_POINTS random positions (reuse grid positions)
+  const valIdxs = shuffleArray([...Array(9).keys()]).slice(0, VAL_POINTS);
+  const errors = [];
+
+  for (const vi of valIdxs) {
+    const [xp, yp] = GRID_POSITIONS[vi];
+    const tx = window.innerWidth  * xp / 100;
+    const ty = window.innerHeight * yp / 100;
+
+    // Show validation dot
+    const dot = document.createElement('div');
+    dot.className = 'val-point';
+    dot.style.left = tx + 'px';
+    dot.style.top  = ty + 'px';
+    document.getElementById('calibration-screen').appendChild(dot);
+
+    // Collect predictions over dwell window
+    await sleep(VAL_DWELL_MS);
+    const pred = gazePredNow;
+    dot.remove();
+
+    const gx = pred ? pred.x : null;
+    const gy = pred ? pred.y : null;
+    const err = (gx !== null)
+      ? Math.sqrt((gx - tx) ** 2 + (gy - ty) ** 2)
+      : null;
+
+    if (err !== null) errors.push(err);
+
+    calData.push({
+      point_id:   'val_' + vi,
+      target_x:   Math.round(tx),
+      target_y:   Math.round(ty),
+      gaze_x:     gx !== null ? Math.round(gx) : null,
+      gaze_y:     gy !== null ? Math.round(gy) : null,
+      error_px:   err !== null ? Math.round(err) : null,
+      timestamp:  Date.now(),
+    });
+  }
+
+  // Save calibration
+  saveCalibration(calData);
+
+  // Show result
+  showAccuracy(errors);
+}
+
+function showAccuracy(errors) {
+  const meanErr = errors.length
+    ? Math.round(errors.reduce((a, b) => a + b, 0) / errors.length)
+    : null;
+
+  document.getElementById('acc-value').textContent = meanErr !== null ? meanErr : '—';
+
+  let rating, ratingColor;
+  if (meanErr === null)     { rating = 'Could not measure accuracy.'; ratingColor = '#888'; }
+  else if (meanErr < 50)    { rating = '✓ Excellent accuracy';  ratingColor = '#2e7d32'; }
+  else if (meanErr < 100)   { rating = '✓ Good accuracy';       ratingColor = '#388e3c'; }
+  else if (meanErr < 180)   { rating = '⚠ Acceptable accuracy'; ratingColor = '#e65100'; }
+  else                      { rating = '✗ Poor — consider recalibrating'; ratingColor = '#c62828'; }
+
+  document.getElementById('acc-rating').innerHTML =
+    `<span style="color:${ratingColor};font-weight:600">${rating}</span>`;
+
+  document.getElementById('accuracy-overlay').classList.add('active');
+}
+
+// ── Buttons in accuracy overlay ────────────────────────────────
+document.getElementById('recal-btn').addEventListener('click', () => {
+  location.reload();
+});
+
+document.getElementById('continue-btn').addEventListener('click', function() {
+  // Navigate away; calibration is persisted in IndexedDB by WebGazer automatically.
+  window.location.href = '/instructions';
+});
+
+// ── API: save calibration ──────────────────────────────────────
+async function saveCalibration(data) {
+  try {
+    await fetch('/api/save_calibration', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ participant_id: participantId, calibration_data: data }),
+    });
+  } catch (e) { console.warn('Calibration save failed', e); }
+}
+
+// ── Utilities ──────────────────────────────────────────────────
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+function shuffleArray(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+</script>
+</body>
+</html>

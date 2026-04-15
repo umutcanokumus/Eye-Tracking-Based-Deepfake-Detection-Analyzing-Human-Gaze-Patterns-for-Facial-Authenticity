@@ -142,7 +142,7 @@ def fdr_correction(p_values: np.ndarray, alpha: float = 0.05) -> tuple[np.ndarra
 
 # ── Per-Feature Test ──────────────────────────────────────────────────────────
 
-def test_one_feature(
+def run_feature_test(
     feature_name: str,
     group1: np.ndarray,
     group2: np.ndarray,
@@ -254,7 +254,7 @@ def run_statistical_analysis(
         for feat in feature_cols:
             g1 = group_a_df[feat].values.astype(float)
             g2 = group_b_df[feat].values.astype(float)
-            result = test_one_feature(feat, g1, g2, label_a, label_b)
+            result = run_feature_test(feat, g1, g2, label_a, label_b)
             raw_results.append(result)
 
         # Multiple comparison correction

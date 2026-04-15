@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Eye-Tracking Study — TED University</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+<div class="center-page">
+  <div class="card">
+    <p class="study-label">CMPE 490 · Spring 2026 · TED University</p>
+    <h1>Eye-Tracking Study</h1>
+    <p style="margin-bottom:1.5rem">
+      Visual attention and deepfake detection research.<br>
+      This session takes approximately <strong>10–15 minutes</strong>.
+    </p>
+
+    <div class="info-box">
+      <strong>Before you begin</strong>
+      You will need: a working <strong>webcam</strong>, a quiet environment,
+      and to remain <strong>seated at a normal viewing distance</strong> (~60 cm)
+      from your screen throughout the study.
+    </div>
+
+    <hr>
+
+    <form id="start-form">
+      <div class="form-group">
+        <label for="pid">Participant ID</label>
+        <input type="text" id="pid" name="pid"
+               placeholder="e.g.  P001"
+               autocomplete="off" required
+               pattern="[A-Za-z0-9_\-]+"
+               title="Letters, numbers, hyphens and underscores only">
+      </div>
+
+      <button type="submit" class="btn btn-primary" style="width:100%">
+        Begin Session →
+      </button>
+    </form>
+
+    <p style="margin-top:1.2rem; font-size:.82rem; color:#aaa">
+      Your data will be stored anonymously and used solely for research purposes.
+    </p>
+  </div>
+</div>
+
+<script>
+  document.getElementById('start-form').addEventListener('submit', function(e) {
+    e.preventDefault();
+    const pid = document.getElementById('pid').value.trim();
+    if (!pid) return;
+    sessionStorage.setItem('participant_id', pid);
+    sessionStorage.removeItem('exp_complete');      // reset any old run
+    window.location.href = '/calibration';
+  });
+</script>
+</body>
+</html>

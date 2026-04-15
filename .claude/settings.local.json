@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python:*)",
+      "Bash(pip show:*)",
+      "Bash(py -3.11 -m pytest tests/ -v)",
+      "Bash(py -3.12 -m pytest tests/ -v)",
+      "Bash(py -m pytest tests/ -v)",
+      "Bash(where pytest:*)",
+      "Bash(where python:*)",
+      "Read(//c/Users/umut/AppData/Local/Programs/Python//**)",
+      "Read(//c/Users/umut/miniconda3/**)",
+      "Bash(conda env:*)",
+      "Bash(/c/Users/umut/AppData/Local/Programs/Python/Python39/python.exe:*)",
+      "Read(//c/Users/umut/anaconda3/**)",
+      "Read(//c/ProgramData/miniconda3/**)",
+      "Read(//c/Users/umut/**)",
+      "Bash(.venv/Scripts/python.exe:*)"
+    ]
+  }
+}

@@ -27,18 +27,23 @@ def screen_params() -> dict:
 
 @pytest.fixture
 def raw_gaze_df(rng) -> pd.DataFrame:
-    """Minimal raw gaze DataFrame for 2 participants × 3 images."""
+    """Minimal raw gaze DataFrame for 2 participants × 3 images.
+
+    Points are near-stationary (center ± 5 px noise) so consecutive
+    angular velocity stays well below the 30 deg/s IVT threshold,
+    allowing fixation extraction to produce real fixation rows.
+    """
     rows = []
     t = 0.0
     for pid in ["P01", "P02"]:
         for img_id in ["img_001", "img_002", "img_003"]:
-            for _ in range(60):  # 60 samples per trial (1s at 60Hz)
+            for _ in range(60):  # 60 samples per trial (1 s at 60 Hz)
                 rows.append({
                     "participant_id": pid,
                     "image_id": img_id,
                     "timestamp": t,
-                    "x": float(rng.integers(400, 1520)),
-                    "y": float(rng.integers(200, 880)),
+                    "x": 960.0 + float(rng.normal(0, 5)),
+                    "y": 540.0 + float(rng.normal(0, 5)),
                     "valid": True,
                 })
                 t += 1000 / 60  # ms per sample at 60 Hz
@@ -64,13 +69,37 @@ def fixations_df(raw_gaze_df, screen_params) -> pd.DataFrame:
 
 
 @pytest.fixture
-def aoi_fixations_df(fixations_df) -> pd.DataFrame:
-    """Fixation DataFrame with synthetic AOI labels."""
-    df = fixations_df.copy()
-    aoi_labels = ["left_eye", "right_eye", "nose", "mouth", "forehead", "left_cheek", "right_cheek", "background"]
-    rng = np.random.default_rng(0)
-    df["aoi_label"] = rng.choice(aoi_labels, size=len(df))
-    return df
+def aoi_fixations_df() -> pd.DataFrame:
+    """Synthetic fixation DataFrame with AOI labels.
+
+    Built directly — does NOT chain through fixation extraction — so it
+    always has rows regardless of IVT threshold behaviour on synthetic data.
+    2 participants × 3 images × 5 fixations = 30 rows.
+    """
+    _rng = np.random.default_rng(0)
+    aoi_labels = [
+        "left_eye", "right_eye", "nose", "mouth",
+        "forehead", "left_cheek", "right_cheek",
+    ]
+    rows = []
+    t = 0.0
+    for pid in ["P01", "P02"]:
+        for img_id in ["img_001", "img_002", "img_003"]:
+            for _ in range(5):
+                dur = float(_rng.uniform(150, 400))
+                rows.append({
+                    "participant_id": pid,
+                    "image_id": img_id,
+                    "x": float(_rng.uniform(400, 1520)),
+                    "y": float(_rng.uniform(200, 880)),
+                    "duration": dur,
+                    "start_time": t,
+                    "end_time": t + dur,
+                    "aoi_label": str(_rng.choice(aoi_labels)),
+                    "augmented": False,
+                })
+                t += dur + float(_rng.uniform(30, 80))
+    return pd.DataFrame(rows)
 
 
 @pytest.fixture

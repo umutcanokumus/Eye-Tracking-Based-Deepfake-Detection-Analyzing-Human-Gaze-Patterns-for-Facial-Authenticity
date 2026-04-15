@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Complete — Eye-Tracking Study</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+<div class="center-page">
+  <div class="card">
+    <div class="check-icon">✓</div>
+
+    <p class="study-label">Step 4 of 4 · Complete</p>
+    <h1>Thank You!</h1>
+
+    <p>Your session is complete. Your gaze data has been saved successfully.</p>
+
+    <hr>
+
+    <div id="summary" style="text-align:left;margin:1rem 0"></div>
+
+    <div class="info-box" style="margin-top:1.2rem">
+      <strong>Data saved to</strong>
+      <code style="font-size:.85rem">data/raw/gaze.csv</code><br>
+      <code style="font-size:.85rem">data/raw/calibration.csv</code>
+    </div>
+
+    <p style="font-size:.85rem;color:#888;margin-top:1.5rem">
+      If you have any questions about this study, please contact the researcher.<br>
+      CMPE 490 · TED University · Spring 2026
+    </p>
+
+    <hr>
+    <a href="/" class="btn btn-outline" style="margin-top:.5rem">
+      Run Another Participant
+    </a>
+  </div>
+</div>
+
+<script>
+  const pid      = sessionStorage.getItem('participant_id') || '—';
+  const complete = sessionStorage.getItem('exp_complete') === '1';
+
+  const summary = document.getElementById('summary');
+  summary.innerHTML = `
+    <table style="width:100%;font-size:.9rem;border-collapse:collapse">
+      <tr>
+        <td style="padding:.4rem 0;color:#888;width:50%">Participant ID</td>
+        <td style="font-weight:700">${pid}</td>
+      </tr>
+      <tr>
+        <td style="padding:.4rem 0;color:#888">Status</td>
+        <td style="font-weight:700;color:${complete ? '#2e7d32' : '#c62828'}">
+          ${complete ? '✓ Completed' : '⚠ Incomplete'}
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:.4rem 0;color:#888">Timestamp</td>
+        <td style="font-size:.85rem">${new Date().toLocaleString()}</td>
+      </tr>
+    </table>
+  `;
+</script>
+</body>
+</html>

@@ -33,7 +33,7 @@ from src.evaluation.statistical_tests import (
     cohens_d,
     bonferroni_correction,
     fdr_correction,
-    test_one_feature,
+    run_feature_test,
 )
 
 
@@ -359,11 +359,11 @@ class TestStatisticalTests:
     def test_mannwhitney_clearly_different_groups(self):
         g1 = np.array([1.0, 1.1, 0.9, 1.05])
         g2 = np.array([10.0, 10.1, 9.9, 10.05])
-        result = test_one_feature("test_feat", g1, g2, "real", "fake")
+        result = run_feature_test("test_feat", g1, g2, "real", "fake")
         assert result["p_value"] < 0.05
         assert abs(result["rank_biserial_r"]) > 0.5
 
     def test_mannwhitney_identical_groups(self):
         g = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
-        result = test_one_feature("test_feat", g, g, "real", "fake")
+        result = run_feature_test("test_feat", g, g, "real", "fake")
         assert result["p_value"] > 0.05

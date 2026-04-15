@@ -38,6 +38,7 @@ pytest-cov>=4.1.0
 tqdm>=4.66.0
 requests>=2.31.0
 gdown>=4.7.3
+cryptography>=42.0.0
 
 # Statistical Testing
 pingouin>=0.5.3
