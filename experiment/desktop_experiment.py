@@ -261,18 +261,47 @@ class IrisTracker:
                 result       = detector.detect(mp_image)
 
                 if result.face_landmarks:
-                    lm         = result.face_landmarks[0]
-                    left_iris  = lm[468]
-                    right_iris = lm[473]
-                    x       = (left_iris.x + right_iris.x) / 2
-                    y       = (left_iris.y + right_iris.y) / 2
+                    lm = result.face_landmarks[0]
+
+                    def _d(i, j):
+                        dx = lm[i].x - lm[j].x
+                        dy = lm[i].y - lm[j].y
+                        return math.sqrt(dx * dx + dy * dy)
+
+                    # SIGNAL 1 - Iris position (average of 5 iris landmarks)
+                    iris_lm_ids = [468, 469, 470, 471, 472]
+                    iris_x = float(np.mean([lm[i].x for i in iris_lm_ids]))
+                    iris_y = float(np.mean([lm[i].y for i in iris_lm_ids]))
+
+                    # SIGNAL 2 - Sclera ratio horizontal
+                    eye_width      = _d(133, 33)
+                    iris_to_medial = _d(468, 133)
+                    sclera_ratio_h = iris_to_medial / eye_width if eye_width > 1e-6 else 0.5
+
+                    # SIGNAL 3 - Sclera ratio vertical
+                    eye_height     = _d(159, 145)
+                    iris_to_upper  = _d(468, 159)
+                    sclera_ratio_v = iris_to_upper / eye_height if eye_height > 1e-6 else 0.5
+
+                    # SIGNAL 4 - EAR (Eye Aspect Ratio)
+                    ear_num = _d(159, 145) + _d(158, 153)
+                    ear_den = 2.0 * _d(33, 133)
+                    ear     = ear_num / ear_den if ear_den > 1e-6 else 0.3
+
+                    # SIGNAL 5 - Eye openness
+                    eye_openness = eye_height / eye_width if eye_width > 1e-6 else 0.3
+
                     dist_px = abs(lm[263].x - lm[33].x) * 640
+
                     with self._lock:
-                        self.iris_pos    = (x, y)
+                        self.iris_pos    = (iris_x, iris_y, sclera_ratio_h,
+                                            sclera_ratio_v, ear, eye_openness)
                         self.eye_dist_px = dist_px
+
                     if log_proc_count % 30 == 0:
-                        print(f"[IrisTracker] Iris: ({x:.3f}, {y:.3f})  "
-                              f"eye_dist: {dist_px:.1f}px")
+                        print(f"[GazeFeatures] iris=({iris_x:.3f},{iris_y:.3f}) "
+                              f"sclera_h={sclera_ratio_h:.3f} "
+                              f"sclera_v={sclera_ratio_v:.3f} EAR={ear:.3f}")
                 else:
                     with self._lock:
                         self.iris_pos    = None
@@ -293,27 +322,27 @@ class IrisTracker:
 # ==============================================================================
 class GazeModel:
     """
-    Polynomial (degree-2) model:
-        screen_x = a0 + a1*ix + a2*iy + a3*ix*iy + a4*ix² + a5*iy²
-        screen_y = b0 + b1*ix + b2*iy + b3*ix*iy + b4*ix² + b5*iy²
+    Affine 6-feature model:
+        screen_x = c0 + c1*iris_x + c2*iris_y + c3*sclera_h + c4*sclera_v + c5*ear + c6*openness
+        screen_y = d0 + d1*iris_x + d2*iris_y + d3*sclera_h + d4*sclera_v + d5*ear + d6*openness
 
     Fitted via numpy least-squares from calibration data.
-    Requires >= 6 points for a fully-determined system; 9 points give a solid result.
+    Requires >= 7 points for a fully-determined system; 9 points give a solid result.
     """
 
     def __init__(self, screen_w, screen_h):
         self.screen_w = screen_w
         self.screen_h = screen_h
-        self.coef_x   = None   # shape (6,)
+        self.coef_x   = None   # shape (7,)
         self.coef_y   = None
         self.fitted   = False
 
-    def fit(self, iris_points, screen_points):
-        # Filter out degenerate points (None or exactly (0, 0))
+    def fit(self, feature_vectors, screen_points):
+        # Filter out degenerate points (None or all-zero features)
         valid = [
-            (ip, sp)
-            for ip, sp in zip(iris_points, screen_points)
-            if ip is not None and (ip[0] != 0.0 or ip[1] != 0.0)
+            (fv, sp)
+            for fv, sp in zip(feature_vectors, screen_points)
+            if fv is not None and any(v != 0.0 for v in fv)
         ]
 
         if len(valid) < 6:
@@ -321,47 +350,43 @@ class GazeModel:
                   f"(need >= 6) — skipping fit")
             return
 
-        iris_pts, screen_pts = zip(*valid)
-        iris   = np.array(iris_pts,   dtype=float)   # (N, 2)
-        screen = np.array(screen_pts, dtype=float)   # (N, 2)
+        feat_pts, screen_pts = zip(*valid)
+        F = np.array(feat_pts,   dtype=float)   # (N, 6)
+        S = np.array(screen_pts, dtype=float)   # (N, 2)
 
-        print(f"[GazeModel] Fitting polynomial on {len(iris)} points:")
-        for i, (ip, sp) in enumerate(zip(iris_pts, screen_pts)):
-            print(f"  [{i}] iris=({ip[0]:.4f}, {ip[1]:.4f})  "
-                  f"screen=({sp[0]}, {sp[1]})")
+        # Add bias term
+        ones = np.ones((len(F), 1))
+        A    = np.hstack([ones, F])             # (N, 7)
 
-        # Build polynomial feature matrix [1, ix, iy, ix*iy, ix², iy²]
-        ones  = np.ones((len(iris), 1))
-        cross = (iris[:, 0] * iris[:, 1]).reshape(-1, 1)
-        ix2   = (iris[:, 0] ** 2).reshape(-1, 1)
-        iy2   = (iris[:, 1] ** 2).reshape(-1, 1)
-        A     = np.hstack([ones, iris, cross, ix2, iy2])   # (N, 6)
-
-        self.coef_x, _, _, _ = np.linalg.lstsq(A, screen[:, 0], rcond=None)
-        self.coef_y, _, _, _ = np.linalg.lstsq(A, screen[:, 1], rcond=None)
+        self.coef_x, _, _, _ = np.linalg.lstsq(A, S[:, 0], rcond=None)
+        self.coef_y, _, _, _ = np.linalg.lstsq(A, S[:, 1], rcond=None)
         self.fitted = True
 
-        print(f"[GazeModel] coef_x: {np.round(self.coef_x, 2)}")
-        print(f"[GazeModel] coef_y: {np.round(self.coef_y, 2)}")
+        # Print residuals to evaluate fit quality
+        pred_x = A @ self.coef_x
+        pred_y = A @ self.coef_y
+        res_x  = np.mean(np.abs(pred_x - S[:, 0]))
+        res_y  = np.mean(np.abs(pred_y - S[:, 1]))
+        print(f"[GazeModel] Fit residuals: x={res_x:.1f}px y={res_y:.1f}px")
 
-    def predict(self, ix, iy):
+        # Log sclera_h range (index 2 in the 6-feature vector)
+        sclera_h_vals = F[:, 2]
+        min_sclera_h  = float(np.min(sclera_h_vals))
+        max_sclera_h  = float(np.max(sclera_h_vals))
+        print(f"[GazeModel] Sclera H range: {min_sclera_h:.3f} - {max_sclera_h:.3f} "
+              f"(larger = better signal)")
+        if max_sclera_h - min_sclera_h < 0.05:
+            print("[GazeModel] WARNING: sclera signal too weak, results may be inaccurate")
+
+    def predict(self, features):
         if not self.fitted:
             return None
-        a  = np.array([1.0, ix, iy, ix * iy, ix * ix, iy * iy])
-        sx = float(np.dot(a, self.coef_x))
-        sy = float(np.dot(a, self.coef_y))
-
-        # Reject predictions more than 200px outside the screen — indicates bad calibration
-        margin = 200.0
-        if (sx < -margin or sx > self.screen_w + margin or
-                sy < -margin or sy > self.screen_h + margin):
-            print(f"[GazeModel] predict({ix:.3f}, {iy:.3f}) → "
-                  f"({sx:.0f}, {sy:.0f}) REJECTED — outside screen+200px margin")
-            return None
-
-        sx = max(0.0, min(self.screen_w, sx))
-        sy = max(0.0, min(self.screen_h, sy))
-        return sx, sy
+        f  = np.array([1.0, *features])   # add bias
+        sx = float(np.dot(f, self.coef_x))
+        sy = float(np.dot(f, self.coef_y))
+        sx = max(0, min(self.screen_w, sx))
+        sy = max(0, min(self.screen_h, sy))
+        return (sx, sy)
 
     @property
     def is_fitted(self):
@@ -1194,12 +1219,12 @@ class ExperimentApp:
             self.root.after(1400, self._cal_next_point)   # redo without incrementing
             return
 
-        ix = float(np.mean([s[0] for s in samples]))
-        iy = float(np.mean([s[1] for s in samples]))
+        avg_features = tuple(float(np.mean([s[i] for s in samples])) for i in range(6))
+        ix, iy = avg_features[0], avg_features[1]
         print(f"[Calibration] Point {self._cal_point_idx}: {len(samples)} samples  "
               f"iris=({ix:.4f}, {iy:.4f})  screen=({self._cal_sx}, {self._cal_sy})")
 
-        self._cal_iris_pts.append((ix, iy))
+        self._cal_iris_pts.append(avg_features)
         self._cal_screen_pts.append((self._cal_sx, self._cal_sy))
         self._cal_rows_local.append({
             "participant_id": self.participant_id,
@@ -1229,7 +1254,7 @@ class ExperimentApp:
         if self.gaze_model.is_fitted:
             iris = self.tracker.get_iris()
             if iris:
-                result = self.gaze_model.predict(iris[0], iris[1])
+                result = self.gaze_model.predict(iris)
                 if result is None:
                     self.root.after(50, self._update_cal_gaze_cursor)
                     return
@@ -1357,7 +1382,7 @@ class ExperimentApp:
 
         iris = self.tracker.get_iris()
         if iris and self.gaze_model.is_fitted:
-            result = self.gaze_model.predict(iris[0], iris[1])
+            result = self.gaze_model.predict(iris)
             if result is not None:
                 self._val_samples.append(result)
 
@@ -1639,7 +1664,7 @@ class ExperimentApp:
             return
         iris = self.tracker.get_iris()
         if iris and self.gaze_model.is_fitted:
-            result = self.gaze_model.predict(iris[0], iris[1])
+            result = self.gaze_model.predict(iris)
             if result is None:
                 self._gaze_after_id = self.root.after(GAZE_MS, self._record_gaze)
                 return
