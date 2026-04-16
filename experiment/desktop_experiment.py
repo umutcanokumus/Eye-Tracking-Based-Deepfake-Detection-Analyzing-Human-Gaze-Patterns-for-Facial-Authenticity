@@ -948,10 +948,10 @@ class ExperimentApp:
 
         # --- Counter + proceed button at bottom ------------------
         self.canvas.delete("setup_btn")
-        red_count = sum(1 for _, c, _ in conditions if c == RED)
-        met_count = sum(1 for _, c, _ in conditions if c in (GREEN, YELLOW))
+        red_count = sum(1 for _, c, _ in conditions if c == "#FF4444")
+        met_count = sum(1 for _, c, _ in conditions if c in ("#00C851", "#FFD700"))
 
-        counter_color = GREEN if met_count == 5 else (YELLOW if red_count == 0 else RED)
+        counter_color = "#00C851" if met_count == 5 else ("#FFD700" if red_count == 0 else "#FF4444")
         btn_y = self.sh - 80
         self.canvas.create_text(
             self.cx, btn_y - 52,
@@ -961,14 +961,14 @@ class ExperimentApp:
         )
 
         if red_count > 0:
-            btn_fill       = GREY
-            btn_text_color = "#888888"
+            btn_fill       = "#888888"
+            btn_text_color = "#cccccc"
             btn_label      = "Fix issues above to continue"
             clickable      = False
         else:
-            btn_fill       = ACCENT
+            btn_fill       = "#1a5fb4"
             btn_text_color = "white"
-            btn_label      = "Start Calibration  ->"
+            btn_label      = "Begin Calibration  ->"
             clickable      = True
 
         bw, bh = 360, 62
@@ -990,43 +990,47 @@ class ExperimentApp:
 
     def _eval_setup_conditions(self, iris, frame, eye_dist):
         """Return list of (status, color_hex, description) for each Setup Check condition."""
+        SC_GREEN  = "#00C851"
+        SC_YELLOW = "#FFD700"
+        SC_RED    = "#FF4444"
+
         results = []
 
         # 1. Face Detected
         if iris is not None:
-            results.append(("ok",   GREEN,  "Face detected"))
+            results.append(("ok",   SC_GREEN, "\u2713 Face detected"))
         else:
-            results.append(("fail", RED,    "No face detected — look at camera"))
+            results.append(("fail", SC_RED,   "\u2717 Look at camera"))
 
         # 2. Face Centered
         if iris is not None:
-            ix, iy = iris
+            ix, iy = iris[0], iris[1]   # iris is a 6-tuple; [0],[1] are x,y
             if 0.35 <= ix <= 0.65 and 0.25 <= iy <= 0.75:
-                results.append(("ok",   GREEN,  "Face is centered"))
+                results.append(("ok",   SC_GREEN,  "\u2713 Centered"))
             else:
-                results.append(("warn", YELLOW, "Move your face to center of camera"))
+                results.append(("warn", SC_YELLOW, "\u2192 Adjust position"))
         else:
-            results.append(("fail", RED, "Cannot check — no face detected"))
+            results.append(("fail", SC_RED, "\u2717 Not centered"))
 
         # 3. Viewing Distance  —  dist = REAL_IOD_CM × focal_length_px / eye_dist_px
         if eye_dist is not None and eye_dist > 0:
             focal_px = self.tracker.focal_length_px
             dist_cm  = (REAL_IOD_CM * focal_px) / eye_dist
             if 45 <= dist_cm <= 75:
-                results.append(("ok",   GREEN,
-                                 f"Good distance ({dist_cm:.0f} cm)"))
+                results.append(("ok",   SC_GREEN,
+                                 f"\u2713 ~{dist_cm:.0f}cm (Good)"))
             elif 75 < dist_cm <= 100:
-                results.append(("warn", YELLOW,
-                                 f"A bit far ({dist_cm:.0f} cm) — move closer"))
+                results.append(("warn", SC_YELLOW,
+                                 f"\u2192 {dist_cm:.0f}cm (Move closer)"))
             elif 30 <= dist_cm < 45:
-                results.append(("warn", YELLOW,
-                                 f"A bit close ({dist_cm:.0f} cm) — move back"))
+                results.append(("warn", SC_YELLOW,
+                                 f"\u2192 {dist_cm:.0f}cm (Move back)"))
             else:
                 direction = "far" if dist_cm > 100 else "close"
-                results.append(("fail", RED,
-                                 f"Too {direction} ({dist_cm:.0f} cm)"))
+                results.append(("fail", SC_RED,
+                                 f"\u2717 {dist_cm:.0f}cm (Too {direction})"))
         else:
-            results.append(("fail", RED, "Cannot measure distance — show face"))
+            results.append(("fail", SC_RED, "\u2717 Show face to measure"))
 
         # 4. Lighting  (mean brightness of centre 50% crop)
         if frame is not None:
@@ -1037,19 +1041,15 @@ class ExperimentApp:
             gray  = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
             brightness = float(np.mean(gray))
             if 80 <= brightness <= 200:
-                results.append(("ok",   GREEN,
-                                 f"Good lighting (brightness {brightness:.0f})"))
+                results.append(("ok",   SC_GREEN,  "\u2713 Good lighting"))
             elif 50 <= brightness < 80:
-                results.append(("warn", YELLOW,
-                                 f"Dim ({brightness:.0f}) — add light"))
+                results.append(("warn", SC_YELLOW, "\u2192 Could be better"))
             elif brightness < 50:
-                results.append(("fail", RED,
-                                 f"Too dark ({brightness:.0f}) — add more light"))
+                results.append(("fail", SC_RED,    "\u2717 Too dark"))
             else:
-                results.append(("fail", RED,
-                                 f"Too bright ({brightness:.0f}) — reduce light"))
+                results.append(("fail", SC_RED,    "\u2717 Too bright"))
         else:
-            results.append(("fail", RED, "No camera frame available"))
+            results.append(("fail", SC_RED, "\u2717 No camera frame"))
 
         # 5. Head Stable  (sum of std-dev over last ≤10 iris positions)
         if len(self._setup_iris_history) >= 5:
@@ -1057,13 +1057,13 @@ class ExperimentApp:
             ys  = [p[1] for p in self._setup_iris_history]
             std = float(np.std(xs) + np.std(ys))
             if std < 0.01:
-                results.append(("ok",   GREEN,  "Head is stable"))
+                results.append(("ok",   SC_GREEN,  "\u2713 Steady"))
             elif std < 0.025:
-                results.append(("warn", YELLOW, "Minor movement — try to hold still"))
+                results.append(("warn", SC_YELLOW, "\u2192 Hold still"))
             else:
-                results.append(("fail", RED,    "Too much movement — keep head still"))
+                results.append(("fail", SC_RED,    "\u2717 Moving too much"))
         else:
-            results.append(("warn", YELLOW, "Checking stability... hold still"))
+            results.append(("warn", SC_YELLOW, "\u2192 Hold still"))
 
         return results
 
