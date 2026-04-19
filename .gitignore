@@ -78,3 +78,15 @@ htmlcov/
 tmp/
 temp/
 *.tmp
+
+data/stimuli/real_vs_fake/
+
+data/stimuli/real/
+
+data/stimuli/gan_fake/
+
+data/stimuli/test.csv
+
+data/stimuli/train.csv
+
+data/stimuli/valid.csv
